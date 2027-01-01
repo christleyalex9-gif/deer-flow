@@ -283,6 +283,7 @@ models:
 - OpenAI (`langchain_openai:ChatOpenAI`)
 - Anthropic (`deerflow.models.claude_provider:ClaudeChatModel`) — a standard API key is sent as `x-api-key`, and prompt caching is on by default
 - DeepSeek (`langchain_deepseek:ChatDeepSeek`)
+- DeepSeek R1 can also run locally through Ollama without a hosted API key or inference charges. Install Ollama, pull `deepseek-r1:8b`, and make the Ollama service reachable from the Gateway. The setup wizard offers **DeepSeek R1 (Ollama, local)**; it writes a `langchain_ollama:ChatOllama` profile with reasoning enabled and no API key. Local inference uses your own hardware and electricity.
 - Xiaomi MiMo (`deerflow.models.patched_mimo:PatchedChatMiMo`)
 - Claude Code OAuth (`deerflow.models.claude_provider:ClaudeChatModel`)
 - Codex CLI (`deerflow.models.openai_codex_provider:CodexChatModel`)
@@ -534,6 +535,29 @@ presets do not route China keys to international endpoints or infer a Coding
 Plan from the model name. Plans/regions without a preset can use the custom
 OpenAI-compatible option if their documented protocol is compatible; native
 protocols need a verified backend preset or operator YAML configuration.
+
+For a no-provider-billing local DeepSeek R1 profile, install Ollama and run
+`ollama pull deepseek-r1:8b`. Install the optional `ollama` backend extra and
+configure the Ollama URL as reachable from the Gateway (for example,
+`http://localhost:11434` for a local Gateway, or the host's reachable address
+when running in Docker). A manual profile is:
+
+```yaml
+models:
+  - name: deepseek-r1-local
+    display_name: DeepSeek R1 (local)
+    use: langchain_ollama:ChatOllama
+    model: deepseek-r1:8b
+    base_url: http://localhost:11434
+    num_predict: 8192
+    temperature: 0.7
+    reasoning: true
+    supports_thinking: true
+    supports_vision: false
+```
+
+The setup wizard can generate this profile without an API key. Local inference
+still consumes the machine's compute, memory and electricity.
 
 The StepFun preset uses the existing `PatchedChatStepFun` adapter to capture
 `reasoning` / `reasoning_content` in responses and replay reasoning history.

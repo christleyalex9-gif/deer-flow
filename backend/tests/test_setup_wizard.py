@@ -37,6 +37,7 @@ class TestProviders:
             "zai",
             "openai",
             "openai_responses",
+            "ollama_deepseek",
             "ollama_qwen",
             "ollama_gemma",
             "anthropic",
@@ -58,6 +59,11 @@ class TestProviders:
         assert expected.issubset(providers)
 
         assert providers["openai_responses"].extra_config["use_responses_api"] is True
+        assert providers["ollama_deepseek"].use == "langchain_ollama:ChatOllama"
+        assert providers["ollama_deepseek"].default_model == "deepseek-r1:8b"
+        assert providers["ollama_deepseek"].env_var is None
+        assert providers["ollama_deepseek"].extra_config["reasoning"] is True
+        assert providers["ollama_deepseek"].base_url_prompt
         assert providers["gemini_openai_gateway"].use == "deerflow.models.patched_openai:PatchedChatOpenAI"
         assert providers["mimo"].use == "deerflow.models.patched_mimo:PatchedChatMiMo"
         assert providers["deepseek"].use == "deerflow.models.patched_deepseek:PatchedChatDeepSeek"
@@ -66,6 +72,24 @@ class TestProviders:
         assert providers["volcengine"].extra_config["api_base"] == "https://ark.cn-beijing.volces.com/api/v3"
         assert providers["byteplus_agentplan"].extra_config["api_base"] == "https://ark.ap-southeast.bytepluses.com/api/plan/v3"
         assert providers["byteplus_agentplan"].sandbox_env_vars == ("BYTEPLUS_AGENTPLAN_API_KEY",)
+
+    def test_ollama_deepseek_generated_config_needs_no_api_key(self):
+        provider = next(p for p in LLM_PROVIDERS if p.name == "ollama_deepseek")
+        content = build_minimal_config(
+            provider_use=provider.use,
+            model_name=provider.default_model,
+            display_name=provider.display_name,
+            api_key_field=provider.api_key_field,
+            env_var=provider.env_var,
+            extra_model_config=provider.extra_config_for(provider.default_model),
+        )
+
+        model = yaml.safe_load(content)["models"][0]
+        assert model["use"] == "langchain_ollama:ChatOllama"
+        assert model["model"] == "deepseek-r1:8b"
+        assert model["base_url"] == "http://localhost:11434"
+        assert model["reasoning"] is True
+        assert "api_key" not in model
 
     def test_byteplus_agentplan_vision_and_sandbox_env_wiring(self):
         provider = next(p for p in LLM_PROVIDERS if p.name == "byteplus_agentplan")
@@ -784,6 +808,49 @@ class TestLLMStep:
         assert model["model"] == ("my-exact-model-id" if override else "qwen3.5-4b-4bit")
         assert not any(key in model for key in ("supports_thinking", "supports_vision", "reasoning"))
         assert LLM_PROVIDERS[provider_index].extra_config["base_url"] == "http://127.0.0.1:8000/v1"
+
+    def test_ollama_deepseek_local_config_uses_gateway_reachable_url_without_key(self, monkeypatch):
+        provider_index = next(i for i, p in enumerate(LLM_PROVIDERS) if p.name == "ollama_deepseek")
+        monkeypatch.setattr(llm_step, "ask_choice", lambda *_args, **_kwargs: provider_index)
+        prompts = []
+
+        def ask_text(prompt, default="", **_kwargs):
+            prompts.append((prompt, default))
+            return "http://host.docker.internal:11434"
+
+        monkeypatch.setattr(llm_step, "ask_text", ask_text)
+        monkeypatch.setattr(
+            llm_step,
+            "ask_secret",
+            lambda *_args: pytest.fail("local Ollama provider requested a secret"),
+        )
+        monkeypatch.setattr(llm_step, "print_header", lambda *_args, **_kwargs: None)
+        monkeypatch.setattr(llm_step, "print_info", lambda *_args, **_kwargs: None)
+
+        result = llm_step.run_llm_step()
+
+        assert prompts == [
+            (
+                "Ollama URL reachable from the Gateway (e.g. http://localhost:11434)",
+                "http://localhost:11434",
+            )
+        ]
+        assert result.api_key is None
+        assert result.base_url == "http://host.docker.internal:11434"
+        config = yaml.safe_load(
+            build_minimal_config(
+                provider_use=result.provider.use,
+                model_name=result.model_name,
+                display_name=result.provider.display_name,
+                api_key_field=result.provider.api_key_field,
+                env_var=result.provider.env_var,
+                extra_model_config=result.provider.extra_config_for(result.model_name),
+                base_url=result.base_url,
+            )
+        )
+        model = config["models"][0]
+        assert model["base_url"] == "http://host.docker.internal:11434"
+        assert "api_key" not in model
 
     def test_model_selection_defaults_to_provider_default_model(self, monkeypatch):
         provider = LLMProvider(
